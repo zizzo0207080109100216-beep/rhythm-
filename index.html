@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AEDリズムゲーム</title>
+<style>
+body { background:#222; color:white; font-family:sans-serif; text-align:center; margin:0; }
+#game-container { position:relative; width:360px; height:500px; margin:20px auto; background:#333; border:3px solid #fff; overflow:hidden; }
+.lane { position:absolute; bottom:0; width:50%; height:100%; }
+.lane.left { left:0; background:rgba(255,0,0,0.1); }
+.lane.right { right:0; background:rgba(0,0,255,0.1); }
+.note { position:absolute; width:60px; height:40px; background:#f00; border-radius:8px; display:flex; align-items:center; justify-content:center; color:white; font-weight:bold; font-size:16px; }
+#judge-line { position:absolute; width:100%; height:8px; background:yellow; bottom:80px; }
+#info { margin-top:10px; }
+#judge-text { font-size:28px; font-weight:bold; margin-top:10px; height:32px; }
+#start-btn, #restart-btn { margin-top:10px; font-size:18px; padding:8px 20px; cursor:pointer; }
+.btn-row { margin-top:10px; }
+.hit-btn { font-size:22px; margin:10px; padding:15px 30px; cursor:pointer; }
+#game-over { font-size:32px; color:red; margin-top:10px; display:none; }
+#highscore { font-size:20px; margin-top:5px; }
+</style>
+</head>
+<body>
+<h1>AEDリズムゲーム</h1>
+<div id="game-container">
+  <div class="lane left"></div>
+  <div class="lane right"></div>
+  <div id="judge-line"></div>
+</div>
+<div id="info">
+  <p id="score">Score: 0</p>
+  <p id="combo">Combo: 0</p>
+  <p id="misses">Miss: 0</p>
+  <p id="highscore">High Score: 0</p>
+</div>
+<div id="judge-text"></div>
+<div id="game-over">GAME OVER</div>
+<button id="start-btn">スタート</button>
+<button id="restart-btn" style="display:none;">もう一度プレイ</button>
+<div class="btn-row">
+  <button class="hit-btn" data-col="0">左 (A)</button>
+  <button class="hit-btn" data-col="1">右 (L)</button>
+</div>
+
+<script>
+const container = document.getElementById("game-container");
+const judgeLine = document.getElementById("judge-line");
+const startBtn = document.getElementById("start-btn");
+const restartBtn = document.getElementById("restart-btn");
+const scoreEl = document.getElementById("score");
+const comboEl = document.getElementById("combo");
+const missesEl = document.getElementById("misses");
+const judgeText = document.getElementById("judge-text");
+const gameOverEl = document.getElementById("game-over");
+const highscoreEl = document.getElementById("highscore");
+
+let gameRunning = false;
+let score = 0, combo = 0, misses = 0;
+let activeNotes = [];
+let gameLoop, spawnInterval;
+const fallSpeed = 1.2;  // 落下をゆっくり
+const judgeY = container.clientHeight - 80;
+const maxMiss = 5;
+const maxNotes = 6;
+
+// ハイスコア取得
+let highscore = localStorage.getItem("aedHighScore") || 0;
+highscoreEl.textContent = `High Score: ${highscore}`;
+
+// Audio Context
+const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+function playClickSound(){
+  const osc = audioCtx.createOscillator();
+  const gain = audioCtx.createGain();
+  osc.type = "square";
+  osc.frequency.value = 440;
+  osc.connect(gain);
+  gain.connect(audioCtx.destination);
+  gain.gain.setValueAtTime(0.1, audioCtx.currentTime);
+  osc.start();
+  osc.stop(audioCtx.currentTime + 0.1);
+}
+
+function spawnNote(){
+  if(activeNotes.length >= maxNotes) return;
+  const col = Math.floor(Math.random()*2);
+  const lastNote = activeNotes[activeNotes.length-1];
+  if(lastNote && parseFloat(lastNote.style.top) < 60) return; // 連続防止
+
+  const note = document.createElement("div");
+  note.classList.add("note");
+  note.style.left = (col===0?20:container.clientWidth/2+20) + "px";
+  note.style.top = "0px";
+  note.textContent = "AED";
+  note.dataset.col = col;
+  container.appendChild(note);
+  activeNotes.push(note);
+}
+
+function moveNotes(){
+  let remainingNotes = [];
+  activeNotes.forEach(note=>{
+    let currentTop = parseFloat(note.style.top);
+    note.style.top = (currentTop + fallSpeed) + "px";
+    if(currentTop + fallSpeed < container.clientHeight){
+      remainingNotes.push(note);
+    } else {
+      combo = 0;
+      misses++;
+      missesEl.textContent = `Miss: ${misses}`;
+      showJudgeText("Miss");
+      note.remove();
+      checkGameOver();
+    }
+  });
+  activeNotes = remainingNotes;
+}
+
+function showJudgeText(text){
+  judgeText.textContent = text;
+  setTimeout(()=>{ judgeText.textContent=""; }, 300);
+}
+
+function handleInput(col){
+  if(!gameRunning) return;
+  let hit=false;
+  let newActiveNotes = [];
+  activeNotes.forEach(note=>{
+    if(parseInt(note.dataset.col)===col){
+      const noteCenterY = parseFloat(note.style.top)+20;
+      if(noteCenterY >= judgeY && !hit){
+        score += 100;
+        combo++;
+        hit = true;
+        showJudgeText("Good");
+        playClickSound();
+        note.remove();
+        return;
+      }
+    }
+    newActiveNotes.push(note);
+  });
+  activeNotes = newActiveNotes;
+
+  if(!hit){
+    combo = 0;
+    misses++;
+    missesEl.textContent = `Miss: ${misses}`;
+    showJudgeText("Miss");
+    checkGameOver();
+  }
+
+  scoreEl.textContent = "Score: "+score;
+  comboEl.textContent = "Combo: "+combo;
+}
+
+function checkGameOver(){
+  if(misses >= maxMiss){
+    gameRunning = false;
+    activeNotes.forEach(note=>note.remove());
+    activeNotes = [];
+    clearInterval(gameLoop);
+    clearInterval(spawnInterval);
+    gameOverEl.style.display = "block";
+    restartBtn.style.display = "inline-block";
+    if(score > highscore){
+      highscore = score;
+      localStorage.setItem("aedHighScore", highscore);
+      highscoreEl.textContent = `High Score: ${highscore}`;
+    }
+  }
+}
+
+// キー操作
+document.addEventListener("keydown",e=>{
+  if(e.code==="KeyA") handleInput(0);
+  if(e.code==="KeyL") handleInput(1);
+});
+
+// ボタン操作
+document.querySelectorAll(".hit-btn").forEach(btn=>{
+  btn.addEventListener("click",()=>{ handleInput(parseInt(btn.dataset.col)); });
+});
+
+function startGame(){
+  audioCtx.resume();
+  gameRunning = true;
+  score=0; combo=0; misses=0;
+  scoreEl.textContent="Score: 0";
+  comboEl.textContent="Combo: 0";
+  missesEl.textContent="Miss: 0";
+  judgeText.textContent="";
+  gameOverEl.style.display = "none";
+  restartBtn.style.display = "none";
+  activeNotes.forEach(note=>note.remove());
+  activeNotes=[];
+
+  clearInterval(spawnInterval);
+  clearInterval(gameLoop);
+
+  spawnInterval = setInterval(spawnNote, 1000); // ゆっくり出現
+  gameLoop = setInterval(moveNotes,16);
+}
+
+startBtn.addEventListener("click",startGame);
+restartBtn.addEventListener("click",startGame);
+</script>
+</body>
+</html>
